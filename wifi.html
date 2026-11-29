@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Wi-Fi manager</title><style>:root{color-scheme:dark;--bg:#081317;--panel:#112227;--line:#294046;--text:#edf8f5;--muted:#abc1c3;--accent:#64edc7;--warn:#ffd1a0;font:16px/1.55 system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0,#173638,var(--bg) 48rem);color:var(--text);min-height:100vh}main{width:min(100% - 2rem,64rem);margin:auto;padding:2.4rem 0 3rem}nav{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:2rem}nav>a{font-weight:700}a{color:var(--accent)}h1,h2,p{margin:0}h1{font-size:clamp(2rem,7vw,3.6rem);line-height:1.04;letter-spacing:-.055em}h2{font-size:1.3rem;letter-spacing:-.025em}.muted,small{color:var(--muted)}header>p{margin:.65rem 0 1.65rem}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem;align-items:start}.card{background:var(--panel);border:1px solid var(--line);border-radius:1.1rem;padding:1.2rem}.card>p{margin:.5rem 0 .9rem}.title-row,.actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem}.actions{justify-content:flex-start;margin-top:1rem}.tag{border:1px solid #477268;border-radius:2rem;padding:.15rem .7rem;color:var(--accent);font-weight:650}.tag[data-tone=warn]{border-color:#816348;color:var(--warn)}dl{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin:1rem 0}dt{color:var(--muted);font-size:.83rem}dd{margin:0;font-weight:700;overflow-wrap:anywhere}.button,button{appearance:none;font:inherit;font-weight:650;min-height:44px;border-radius:.7rem;border:1px solid #416369;background:#172f34;color:var(--text);cursor:pointer;padding:.45rem .85rem;display:inline-flex;align-items:center;text-decoration:none}.primary{background:var(--accent);border-color:var(--accent);color:#08231d}.danger{color:var(--warn)}button:disabled{cursor:wait;opacity:.45}button:hover:not(:disabled),.button:hover{filter:brightness(1.13)}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}form{display:grid;gap:.7rem;margin-top:1rem}label{display:grid;gap:.27rem;font-weight:600}input,select{width:100%;min-height:44px;background:#0b1a1e;border:1px solid #416369;border-radius:.6rem;color:var(--text);padding:.45rem .65rem;font:inherit}.toggle{display:flex;align-items:center;gap:.6rem;margin-top:1rem}.toggle>input{width:1.35em;height:1.35em;min-height:0;accent-color:var(--accent)}.networks{list-style:none;margin:0;padding:0;max-height:15rem;overflow:auto}.networks button{width:100%;text-align:left;justify-content:space-between;gap:.6rem;overflow-wrap:anywhere;margin-top:.4rem}.notice{min-height:1.55em;margin:0 0 .8rem;color:var(--warn)}@media(max-width:36rem){main{padding-top:1.3rem}nav{margin-bottom:1.4rem}.card{padding:1rem}}
+@media(max-width:36rem) {
+  main {width:auto; padding:1rem max(.75rem,env(safe-area-inset-right)) max(1.5rem,env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left))}
+  nav {margin-bottom:1rem}
+  nav a {display:inline-flex;align-items:center;min-height:44px}
+  header > p {margin:.5rem 0 1rem}
+  .cards {grid-template-columns:minmax(0,1fr);gap:.75rem}
+  .card {min-width:0;padding:.85rem}
+  button,.button,input,select {min-height:48px}
+  button,.button {justify-content:center}
+  .actions button,.card > .button {width:100%}
+  .toggle {min-height:48px}
+  .networks {max-height:12rem}
+}
+</style><main>
+<nav><strong>AirFiber</strong><a href="/">Router home</a></nav>
+<header><h1>Wi-Fi manager</h1><p class="muted">Sign in with your router account to manage the internet uplink.</p></header>
+<div class="cards">
+<section class="card"><h2>Secure Wi-Fi controls</h2><p class="muted">Join an uplink, turn it off, or reconnect automatically.</p><a class="button primary" href="https://192.168.32.1:8890/">Open secure Wi-Fi manager</a><p class="muted"><small>Stay connected to your main Wi-Fi even if your phone says the network has no internet. The secure panel uses a local certificate.</small></p></section>
+
+</div></main></html>
