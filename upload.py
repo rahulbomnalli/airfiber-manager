@@ -4,6 +4,7 @@ import argparse
 import base64
 from getpass import getpass
 import hashlib
+import os
 from pathlib import Path
 import shlex
 import sys
@@ -18,7 +19,7 @@ FILES = {
     "landing.html": ("landing.html", False),
     "wifi.html": ("wifi.html", False),
 }
-OPENWRT_KEY = "6j1px/hJSeEFfrZ++IdduVFHoWIyzqjkeMb+DgXOkf4"
+OPENWRT_KEY = os.environ.get("AIRFIBER_OPENWRT_KEY_SHA256", "")
 
 
 def load_files():
@@ -86,22 +87,28 @@ def upload(client, files, base, webroot, backups):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="validate local files without contacting the router")
+    parser.add_argument("--host", default=os.environ.get("AIRFIBER_HOST"),
+                        help="router LAN IPv4 address (or set AIRFIBER_HOST)")
+    parser.add_argument("--openwrt-key-sha256", default=OPENWRT_KEY,
+                        help="trusted SHA-256 fingerprint for the OpenWrt SSH service on port 2222")
     args = parser.parse_args()
     files = load_files()
     if args.check:
         for name, (data, _) in files.items():
             print(f"{hashlib.sha256(data).hexdigest()}  {name}")
         return
+    if not args.host:
+        parser.error("provide --host or set AIRFIBER_HOST")
 
     import paramiko
 
     class PinnedOpenWrt(paramiko.MissingHostKeyPolicy):
         def missing_host_key(self, client, hostname, key):
-            if fingerprint(key) != OPENWRT_KEY:
+            if not args.openwrt_key_sha256 or fingerprint(key) != args.openwrt_key_sha256:
                 raise paramiko.SSHException(f"OpenWrt key mismatch for {hostname}")
 
     password = getpass("Router SSH password: ")
-    host = "192.168.32.1"
+    host = args.host
     with paramiko.SSHClient() as client:
         known_hosts = Path.home() / ".ssh" / "known_hosts"
         if known_hosts.is_file():
