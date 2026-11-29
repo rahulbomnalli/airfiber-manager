@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wi-Fi · Internet</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #121316;
+  --surface: #1b1d22;
+  --surface-2: #24272e;
+  --surface-active: #1f332e;
+  --line: #2d313a;
+  --text: #e8eaed;
+  --muted: #9aa0a6;
+  --accent: #8ab4f8;
+  --accent-ink: #062e6f;
+  --good: #81c995;
+  --warn: #fdd663;
+  --danger: #f28b82;
+  font: 15px/1.45 "Roboto", system-ui, -apple-system, sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+.app {
+  width: min(100%, 34rem);
+  margin: 0 auto;
+  padding-bottom: max(2rem, env(safe-area-inset-bottom));
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .75rem .75rem .75rem .5rem;
+  background: rgba(18, 19, 22, .92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 500;
+  flex: 1;
+}
+.icon-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+}
+.icon-btn:hover:not(:disabled) { background: rgba(255,255,255,.08); }
+.icon-btn:disabled { opacity: .4; cursor: wait; }
+
+/* Master Wi-Fi toggle pill (Android style) */
+.master-row {
+  margin: .85rem .85rem 0;
+  padding: .9rem 1.1rem;
+  background: var(--surface-active);
+  border-radius: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  cursor: pointer;
+}
+.master-row[data-off="1"] { background: var(--surface-2); }
+.master-row span { font-size: 1.05rem; font-weight: 500; }
+
+/* Material Switch */
+.switch {
+  position: relative;
+  width: 52px;
+  height: 30px;
+  flex: 0 0 auto;
+}
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.slider {
+  position: absolute;
+  inset: 0;
+  background: #44474e;
+  border: 2px solid #8e918f;
+  border-radius: 999px;
+  transition: .18s;
+}
+.slider::before {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  left: 5px;
+  top: 5px;
+  border-radius: 50%;
+  background: #c4c7c5;
+  transition: .18s;
+}
+.switch input:checked + .slider {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch input:checked + .slider::before {
+  transform: translateX(22px);
+  width: 22px;
+  height: 22px;
+  top: 2px;
+  left: 2px;
+  background: var(--accent-ink);
+}
+
+.notice {
+  margin: .75rem .85rem 0;
+  padding: .65rem .9rem;
+  border-radius: .85rem;
+  background: var(--surface-2);
+  color: var(--warn);
+  font-size: .88rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.notice[hidden], [hidden] { display: none !important; }
+
+.section-label {
+  margin: 1.2rem 1.1rem .45rem;
+  font-size: .8rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--accent);
+}
+
+.list {
+  margin: 0 .85rem;
+  background: var(--surface);
+  border-radius: 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.row {
+  width: 100%;
+  appearance: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  padding: .85rem 1rem;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+.row:last-child { border-bottom: 0; }
+.row:hover:not(:disabled) { background: rgba(255,255,255,.04); }
+.row:disabled { opacity: .45; cursor: wait; }
+.row-main { flex: 1; min-width: 0; }
+.row-title {
+  font-weight: 500;
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-sub {
+  font-size: .82rem;
+  color: var(--muted);
+  margin-top: .1rem;
+}
+.row-sub.good { color: var(--good); }
+.row-sub.warn { color: var(--warn); }
+
+.connected-card {
+  margin: .75rem .85rem 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  overflow: hidden;
+}
+.connected-head {
+  padding: .95rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+}
+.connected-actions {
+  display: flex;
+  gap: .5rem;
+  padding: 0 1rem .95rem;
+  flex-wrap: wrap;
+}
+.chip {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: .86rem;
+  font-weight: 500;
+  padding: .45rem .9rem;
+  min-height: 38px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.chip.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.chip.danger { color: var(--danger); }
+.chip:disabled { opacity: .45; cursor: wait; }
+
+.details-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .75rem 1rem;
+  padding: .85rem 1rem 1rem;
+  border-top: 1px solid var(--line);
+  background: rgba(0,0,0,.18);
+}
+.details-grid dt { font-size: .76rem; color: var(--muted); }
+.details-grid dd { margin: .1rem 0 0; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; }
+
+/* Bottom Sheet / Modal */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.62);
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+@media (min-width: 36rem) {
+  .backdrop { align-items: center; }
+}
+.sheet {
+  width: min(100%, 30rem);
+  background: var(--surface-2);
+  border-radius: 1.5rem 1.5rem 0 0;
+  padding: 1.25rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  border: 1px solid var(--line);
+}
+@media (min-width: 36rem) {
+  .sheet { border-radius: 1.5rem; }
+}
+.sheet h2 { margin: 0 0 .25rem; font-size: 1.15rem; font-weight: 500; }
+.sheet p { margin: 0 0 1rem; color: var(--muted); font-size: .85rem; }
+.field { margin-bottom: .85rem; }
+.field label { display: block; font-size: .82rem; color: var(--muted); margin-bottom: .3rem; }
+.input-wrap { position: relative; display: flex; align-items: center; }
+.field input, .field select {
+  width: 100%;
+  min-height: 46px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  color: var(--text);
+  font: inherit;
+  padding: .5rem .85rem;
+}
+.field input.has-eye { padding-right: 3rem; }
+.eye-btn {
+  position: absolute;
+  right: .25rem;
+  width: 40px;
+  height: 40px;
+}
+.sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .6rem;
+  margin-top: 1rem;
+}
+.spin { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+svg { display: block; flex: 0 0 auto; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="icon-btn" href="http://192.168.32.1:8888/cgi-bin/luci/" aria-label="Back to router" title="Router home (LuCI)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+    </a>
+    <h1>Internet</h1>
+    <button id="scan" class="icon-btn" type="button" aria-label="Scan Wi-Fi" title="Refresh networks">
+      <svg id="scan-icon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    </button>
+  </header>
+
+  <label id="master-row" class="master-row" data-off="0">
+    <span>Use Wi-Fi uplink</span>
+    <span class="switch">
+      <input id="master-toggle" type="checkbox" checked>
+      <span class="slider"></span>
+    </span>
+  </label>
+
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden>
+    <span id="notice-text"></span>
+    <button id="retry" class="chip" type="button" hidden>Retry</button>
+  </div>
+
+  <!-- Connected network card -->
+  <section id="connected-card" class="connected-card" aria-label="Current Wi-Fi uplink">
+    <div class="connected-head">
+      <span id="conn-icon"></span>
+      <div class="row-main">
+        <div id="current" class="row-title">—</div>
+        <div id="state" class="row-sub">Loading…</div>
+      </div>
+      <button id="toggle-details" class="icon-btn" type="button" aria-label="Network details" aria-expanded="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+      </button>
+    </div>
+    <div class="connected-actions">
+      <button id="resume" class="chip primary" type="button" disabled>Reconnect</button>
+      <button id="off" class="chip danger" type="button" disabled>Disconnect</button>
+    </div>
+    <dl id="details" class="details-grid" hidden>
+      <div><dt>Signal strength</dt><dd id="signal">—</dd></div>
+      <div><dt>Frequency</dt><dd id="freq">—</dd></div>
+      <div><dt>IP address</dt><dd id="ip">—</dd></div>
+      <div><dt>Gateway</dt><dd id="gw">—</dd></div>
+      <div><dt>Receive speed</dt><dd id="rx">—</dd></div>
+      <div><dt>Transmit speed</dt><dd id="tx">—</dd></div>
+      <div><dt>5 GHz AP</dt><dd id="access">—</dd></div>
+    </dl>
+  </section>
+
+  <!-- Available Networks -->
+  <div class="section-label" id="avail-label">Available networks</div>
+  <div class="list" id="networks">
+    <div class="row" id="scan-placeholder">
+      <span class="row-main"><span class="row-sub" id="scan-note">Tap refresh or wait for scan…</span></span>
+    </div>
+  </div>
+
+  <!-- Add network -->
+  <div class="list" style="margin-top:.6rem">
+    <button id="open-add" class="row" type="button">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+      <span class="row-main"><span class="row-title">Add network</span><span class="row-sub">Enter SSID and password manually</span></span>
+    </button>
+  </div>
+
+  <!-- Saved Networks -->
+  <div id="saved-section" hidden>
+    <div class="section-label">Saved networks</div>
+    <div class="list" id="saved-list"></div>
+  </div>
+
+  <!-- Network preferences -->
+  <div class="section-label">Network preferences</div>
+  <div class="list">
+    <label class="row" style="justify-content:space-between">
+      <span class="row-main">
+        <span class="row-title">Auto-connect</span>
+        <span class="row-sub">Automatically join saved Wi-Fi on boot</span>
+      </span>
+      <span class="switch">
+        <input id="auto" type="checkbox" disabled>
+        <span class="slider"></span>
+      </span>
+    </label>
+    <a class="row" href="http://192.168.32.1:8888/cgi-bin/luci/">
+      <span class="row-main">
+        <span class="row-title">OpenWrt Router Settings</span>
+        <span class="row-sub">Open LuCI dashboard (port 8888)</span>
+      </span>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+    </a>
+  </div>
+</div>
+
+<!-- Connect / Add Network Modal -->
+<div id="modal" class="backdrop" hidden>
+  <form id="join-form" class="sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title">Connect to network</h2>
+    <p id="modal-sub">Enter the Wi-Fi password to connect.</p>
+    <div class="field">
+      <label for="ssid">Network name (SSID)</label>
+      <input id="ssid" required autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="phy">Frequency band</label>
+      <select id="phy">
+        <option value="phy1">5 GHz</option>
+        <option value="phy0">2.4 GHz</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="password">Password (leave blank for open network)</label>
+      <div class="input-wrap">
+        <input id="password" class="has-eye" type="password" maxlength="64" autocomplete="off">
+        <button id="toggle-pw" class="icon-btn eye-btn" type="button" aria-label="Show password">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button id="cancel-modal" class="chip" type="button">Cancel</button>
+      <button id="connect" class="chip primary" type="submit">Connect</button>
+    </div>
+  </form>
+</div>
+
+<script>
+const el = id => document.getElementById(id);
+let pending = false, saved = false, paused = false, linked = false, working = false, reporting = false, reachable = false;
+let savedSig = '', scannedOnce = false;
+
+function wifiSvg(dbm, active) {
+  const n = Number(dbm);
+  const bars = !active ? 0 : (isNaN(n) ? 3 : n >= -55 ? 4 : n >= -67 ? 3 : n >= -78 ? 2 : 1);
+  const color = active ? 'var(--accent)' : 'var(--muted)';
+  const op = i => (bars >= i ? '1' : '.25');
+  return `<svg width="22" height="22" viewBox="0 0 24 24" fill="${color}">
+    <path opacity="${op(4)}" d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9z"/>
+    <path opacity="${op(3)}" d="M5 13l2 2c2.76-2.76 7.24-2.76 10 0l2-2c-3.87-3.87-10.13-3.87-14 0z"/>
+    <path opacity="${op(2)}" d="M9 17l3 3 3-3a4.237 4.237 0 0 0-6 0z"/>
+  </svg>`;
+}
+
+function notice(msg) {
+  el('notice-text').textContent = msg || '';
+  el('notice').hidden = !msg;
+}
+
+const show = (id, v) => { el(id).textContent = v || '—'; };
+
+function buttons() {
+  const dis = !reachable || working || pending;
+  el('master-toggle').disabled = dis;
+  el('resume').disabled = dis || !saved || (linked && !paused);
+  el('off').disabled = dis || paused;
+  el('auto').disabled = dis;
+  el('connect').disabled = dis;
+  el('scan').disabled = dis;
+  el('scan-icon').classList.toggle('spin', working);
+}
+
+function render(data) {
+  ({ pending, saved, paused } = data);
+  linked = Boolean(data.ssid && data.ip);
+  el('master-toggle').checked = !paused;
+  el('master-row').dataset.off = paused ? '1' : '0';
+
+  show('current', data.ssid || (paused ? 'Wi-Fi uplink is off' : 'Not connected'));
+  const stateEl = el('state');
+  stateEl.textContent = pending ? 'Connecting…' : paused ? 'Turned off' : linked ? 'Connected' : 'Disconnected';
+  stateEl.className = 'row-sub ' + (linked && !paused && !pending ? 'good' : 'warn');
+  el('conn-icon').innerHTML = wifiSvg(data.signal, linked && !paused);
+
+  const sig = data.signal ? `${data.signal} dBm` : '';
+  const freq = data.frequency ? `${data.frequency} MHz (${Number(data.frequency) >= 5000 ? '5 GHz' : '2.4 GHz'})` : '';
+  show('signal', sig);
+  show('freq', freq);
+  show('ip', data.ip);
+  show('gw', data.gateway);
+  show('rx', data.rx && data.rx + ' Mbps');
+  show('tx', data.tx && data.tx + ' Mbps');
+  show('access', data.radio5 ? 'Active' : 'Off');
+  el('auto').checked = Boolean(data.auto);
+
+  const networks = data.savedNetworks || [];
+  const sigStr = JSON.stringify(networks);
+  if (sigStr !== savedSig) {
+    const list = el('saved-list');
+    list.replaceChildren();
+    for (const net of networks) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'row';
+      btn.innerHTML = wifiSvg(-65, true) +
+        `<span class="row-main"><div class="row-title"></div><div class="row-sub">${net.phy === 'phy1' ? '5 GHz' : '2.4 GHz'} · Tap to connect</div></span>`;
+      btn.querySelector('.row-title').textContent = net.ssid;
+      btn.addEventListener('click', () => update({ action: 'saved', id: net.id }));
+      list.append(btn);
+    }
+    el('saved-section').hidden = networks.length === 0;
+    savedSig = sigStr;
+  }
+
+  if (!pending && !paused && !linked && (!data.message || data.message.includes('connected'))) {
+    notice('No internet uplink. Local Wi-Fi manager is still reachable.');
+  } else {
+    notice(data.message || '');
+  }
+  buttons();
+}
+
+async function request(input) {
+  const init = input ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) } : {};
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 18000);
+  try {
+    const r = await fetch('/cgi-bin/wifi', { ...init, cache: 'no-store', signal: ctrl.signal });
+    if (r.status === 401) throw new Error('Reload this page to sign in again.');
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Router returned ' + r.status);
+    return data;
+  } finally { clearTimeout(t); }
+}
+
+async function refresh() {
+  if (working || reporting) return;
+  reporting = true;
+  try {
+    const state = await request();
+    reachable = true;
+    el('retry').hidden = true;
+    render(state);
+    if (!scannedOnce) { scannedOnce = true; doScan(); }
+  } catch (err) {
+    reachable = false;
+    buttons();
+    notice(err.name === 'AbortError' || err instanceof TypeError ? 'Router did not respond. Stay on AirFiber Wi-Fi.' : err.message);
+    el('retry').hidden = false;
+  } finally { reporting = false; }
+}
+
+async function update(input) {
+  working = true;
+  buttons();
+  try { render(await request(input)); }
+  catch (err) {
+    if (input.action === 'auto-on' || input.action === 'auto-off') el('auto').checked = input.action === 'auto-off';
+    notice(err.message);
+  } finally { working = false; buttons(); }
+}
+
+async function doScan() {
+  working = true;
+  buttons();
+  try {
+    const data = await request({ action: 'scan' });
+    const list = el('networks');
+    list.replaceChildren();
+    if (!data.networks || !data.networks.length) {
+      list.innerHTML = '<div class="row"><span class="row-main"><span class="row-sub">No nearby networks found. Tap + Add network below.</span></span></div>';
+    } else {
+      for (const net of data.networks) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'row';
+        const band = net.phy === 'phy1' ? '5 GHz' : '2.4 GHz';
+        btn.innerHTML = wifiSvg(net.signal, true) +
+          `<span class="row-main"><div class="row-title"></div><div class="row-sub">${band} · ${net.signal} dBm</div></span>`;
+        btn.querySelector('.row-title').textContent = net.ssid;
+        btn.addEventListener('click', () => openModal(net.ssid, net.phy, false));
+        list.append(btn);
+      }
+    }
+  } catch (err) {
+    notice(err.message);
+  } finally { working = false; buttons(); }
+}
+
+function openModal(ssid, phy, editable) {
+  el('ssid').value = ssid || '';
+  el('ssid').readOnly = !editable;
+  el('phy').value = phy || 'phy1';
+  el('password').value = '';
+  el('password').type = 'password';
+  el('modal-title').textContent = editable ? 'Add network' : ssid;
+  el('modal-sub').textContent = editable ? 'Enter network name, band, and password.' : 'Enter Wi-Fi password to connect.';
+  el('modal').hidden = false;
+  (editable ? el('ssid') : el('password')).focus();
+}
+
+el('toggle-details').addEventListener('click', () => {
+  const d = el('details');
+  d.hidden = !d.hidden;
+  el('toggle-details').setAttribute('aria-expanded', String(!d.hidden));
+});
+el('master-toggle').addEventListener('change', () => {
+  if (el('master-toggle').checked) update({ action: 'resume' });
+  else if (confirm('Turn off the internet uplink? Devices stay connected to AirFiber Wi-Fi.')) update({ action: 'off' });
+  else el('master-toggle').checked = true;
+});
+el('resume').addEventListener('click', () => update({ action: 'resume' }));
+el('off').addEventListener('click', () => {
+  if (confirm('Disconnect the internet uplink?')) update({ action: 'off' });
+});
+el('auto').addEventListener('change', () => update({ action: el('auto').checked ? 'auto-on' : 'auto-off' }));
+el('scan').addEventListener('click', doScan);
+el('open-add').addEventListener('click', () => openModal('', 'phy1', true));
+el('cancel-modal').addEventListener('click', () => { el('modal').hidden = true; });
+el('modal').addEventListener('click', e => { if (e.target === el('modal')) el('modal').hidden = true; });
+el('toggle-pw').addEventListener('click', () => {
+  const p = el('password');
+  p.type = p.type === 'password' ? 'text' : 'password';
+});
+el('join-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const password = el('password').value;
+  const ssid = el('ssid').value;
+  const phy = el('phy').value;
+  el('password').value = '';
+  el('modal').hidden = true;
+  update({ action: 'connect', ssid, phy, password });
+});
+el('retry').addEventListener('click', refresh);
+window.addEventListener('online', refresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+buttons();
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 4000);
+</script>
+</body>
+</html>
