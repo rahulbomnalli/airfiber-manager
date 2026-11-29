@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+[ "$interface" = sta0 ] || exit 1
+case "$1" in
+    bound|renew)
+        # An upstream using the LAN subnet would steal the management route.
+        case "$ip" in 192.168.32.*) exit 1 ;; esac
+        [ -n "${router:-}" ] || exit 1
+        gateway="${router%% *}"
+        case "$gateway" in 192.168.32.*|0.0.0.0) exit 1 ;; esac
+        ip -4 addr replace "$ip/${subnet:-24}" broadcast + dev sta0
+        ip -4 route replace default via "$gateway" dev sta0 metric 30
+        {
+            for d in ${dns:-$gateway}; do
+                printf 'nameserver %s\n' "$d"
+            done
+            printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n'
+        } > /tmp/resolv.conf.new && chmod 644 /tmp/resolv.conf.new && mv /tmp/resolv.conf.new /tmp/resolv.conf
+        killall -HUP dnsmasq 2>/dev/null || :
+        set +u
+        [ ! -r /etc/udhcpc.user ] || . /etc/udhcpc.user
+        ;;
+    deconfig|nak)
+        ip -4 route flush dev sta0 scope global 2>/dev/null || :
+        ip -4 addr flush dev sta0 2>/dev/null || :
+        ;;
+esac
