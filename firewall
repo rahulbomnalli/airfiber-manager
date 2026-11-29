@@ -1,0 +1,25 @@
+#!/bin/sh
+set -e
+# Restrict both panels to traffic arriving from the local bridge.
+if ! iptables -w 2 -C INPUT ! -i br-lan -p tcp --dport 8888 -j DROP 2>/dev/null; then
+    iptables -w 2 -I INPUT 1 ! -i br-lan -p tcp --dport 8888 -j DROP
+fi
+if ! iptables -w 2 -C INPUT ! -i br-lan -p tcp --dport 8890 -j DROP 2>/dev/null; then
+    iptables -w 2 -I INPUT 1 ! -i br-lan -p tcp --dport 8890 -j DROP
+fi
+if ! iptables -w 2 -C INPUT -i br-lan -d 192.168.32.1 -p tcp --dport 8888 -j ACCEPT 2>/dev/null; then
+    iptables -w 2 -I INPUT 1 -i br-lan -d 192.168.32.1 -p tcp --dport 8888 -j ACCEPT
+fi
+if ! iptables -w 2 -C INPUT -i br-lan -d 192.168.32.1 -p tcp --dport 8890 -j ACCEPT 2>/dev/null; then
+    iptables -w 2 -I INPUT 1 -i br-lan -d 192.168.32.1 -p tcp --dport 8890 -j ACCEPT
+fi
+[ "${1:-}" != panel ] || exit 0
+
+iptables -w 2 -C FORWARD -i br-lan -o sta0 -j ACCEPT 2>/dev/null ||
+    iptables -w 2 -I FORWARD -i br-lan -o sta0 -j ACCEPT
+iptables -w 2 -C FORWARD -i sta0 -o br-lan -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null ||
+    iptables -w 2 -I FORWARD -i sta0 -o br-lan -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -w 2 -t nat -C POSTROUTING -o sta0 -j MASQUERADE 2>/dev/null ||
+    iptables -w 2 -t nat -A POSTROUTING -o sta0 -j MASQUERADE
+iptables -w 2 -t mangle -C FORWARD -o sta0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null ||
+    iptables -w 2 -t mangle -A FORWARD -o sta0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu || logger -t airfiber-manager "Optional TCP MSS clamp unavailable"
