@@ -1,0 +1,155 @@
+#!/bin/sh
+set -f
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+. /usr/share/libubox/jshn.sh
+base=/mnt/airfiber-manager
+state="$base/state"
+runtime=/tmp/airfiber-manager
+
+headers() {
+    printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n' "$1"
+}
+failure() {
+    headers "$1"
+    json_init
+    json_add_string error "$2"
+    json_dump
+    exit 0
+}
+status() {
+    local link addr gateway enabled paused pending saved profile ssid
+    link="$(iw dev sta0 link 2>/dev/null)"
+    addr="$(ip -4 -o addr show dev sta0 2>/dev/null | awk 'NR==1 {print $4}')"
+    gateway="$(ip -4 route show default dev sta0 | awk 'NR==1 {print $3}')"
+    enabled=1; [ ! -e "$state/manual" ] || enabled=0
+    paused=0; [ ! -e "$state/paused" ] || paused=1
+    pending=0; [ ! -e "$state/pending" ] && [ ! -e "$state/request" ] || pending=1
+    saved=0; [ ! -f "$state/active" ] || saved=1
+    ssid="$(printf '%s\n' "$link" | sed -n 's/^[[:blank:]]*SSID: //p')"
+    headers '200 OK'
+    json_init
+    json_add_boolean auto "$enabled"
+    json_add_boolean paused "$paused"
+    json_add_boolean pending "$pending"
+    json_add_boolean saved "$saved"
+    json_add_string ssid "$ssid"
+    json_add_string signal "$(printf '%s\n' "$link" | awk '/signal:/{print $2; exit}')"
+    json_add_string frequency "$(printf '%s\n' "$link" | awk '/freq:/{print $2; exit}')"
+    json_add_string rx "$(printf '%s\n' "$link" | awk '/rx bitrate:/{print $3; exit}')"
+    json_add_string tx "$(printf '%s\n' "$link" | awk '/tx bitrate:/{print $3; exit}')"
+    json_add_string ip "$addr"
+    json_add_string gateway "$gateway"
+    json_add_string message "$(cat "$runtime/message" 2>/dev/null)"
+    json_add_array savedNetworks
+    if [ -r /etc/wifi-saved.conf ]; then
+        local number=0 name ignored phy
+        while IFS='|' read -r name ignored phy || [ -n "$name" ]; do
+            number=$((number + 1))
+            [ -n "$name" ] || continue
+            case "$phy" in phy0|phy1) ;; *) continue ;; esac
+            json_add_object ""
+            json_add_int id "$number"
+            json_add_string ssid "$name"
+            json_add_string phy "$phy"
+            json_close_object
+        done < /etc/wifi-saved.conf
+    fi
+    json_close_array
+    json_add_boolean radio5 "$(iw dev home-ap-50 info 2>/dev/null | awk '/channel/{found=1} END {print found+0}')"
+    json_dump
+}
+scan() {
+    local signal phy frequency ssid current_phy
+    exec 8>"$runtime/lock"
+    flock -n -s 8 || failure '409 Conflict' 'A Wi-Fi change is already in progress.'
+    current_phy="$(iw dev sta0 info 2>/dev/null | awk '/wiphy/{print $2; exit}')"
+    # Avoid an off-channel scan on the active uplink radio.
+    headers '200 OK'
+    json_init
+    json_add_array networks
+    {
+        iw dev sta0 scan dump 2>/dev/null
+        if [ "$current_phy" != 0 ]; then
+            timeout 5 iw dev home-ap-24 scan ap-force 2>/dev/null ||
+                iw dev home-ap-24 scan dump 2>/dev/null
+        fi
+        if [ "$current_phy" != 1 ]; then
+            if iw dev home-ap-50 info 2>/dev/null | grep -q 'channel '; then
+                iw dev home-ap-50 scan dump 2>/dev/null
+            elif iw phy phy1 interface add afscan5 type managed 2>/dev/null; then
+                if ip link set afscan5 up 2>/dev/null; then
+                    timeout 5 iw dev afscan5 scan 2>/dev/null
+                fi
+                iw dev afscan5 del 2>/dev/null
+            fi
+        fi
+    } | awk '
+        function record() {
+            if (freq && sig != "" && ssid != "") print sig "\t" (freq >= 5000 ? "phy1" : "phy0") "\t" freq "\t" ssid
+        }
+        /^BSS / {record(); freq=""; sig=""; ssid=""}
+        /^[[:blank:]]*freq:/ {freq=$2}
+        /^[[:blank:]]*signal:/ {sig=$2}
+        /^[[:blank:]]*SSID:/ {sub(/^[[:blank:]]*SSID: ?/, ""); ssid=$0}
+        END {record()}
+    ' | sort -nr | awk -F '\t' '!seen[$2 SUBSEP $4]++' | head -40 > "$runtime/scan.$$"
+    while IFS="$(printf '\t')" read -r signal phy frequency ssid; do
+        json_add_object ""
+        json_add_string ssid "$ssid"
+        json_add_string phy "$phy"
+        json_add_string frequency "$frequency"
+        json_add_string signal "$signal"
+        json_close_object
+    done < "$runtime/scan.$$"
+    rm -f "$runtime/scan.$$"
+    json_close_array
+    json_dump
+}
+
+[ "${REMOTE_USER:-}" = root ] || failure '401 Unauthorized' 'Sign in to manage this router.'
+case "${REQUEST_METHOD:-}" in
+    GET) status; exit 0 ;;
+    POST)
+        [ "${HTTP_ORIGIN:-}" = 'https://192.168.32.1:8890' ] ||
+            failure '403 Forbidden' 'Open the Wi-Fi manager directly to make changes.'
+        [ "${CONTENT_TYPE%%;*}" = application/json ] ||
+            failure '415 Unsupported Media Type' 'Send a JSON request.'
+        case "${CONTENT_LENGTH:-}" in
+            ''|*[!0-9]*|?????*) failure '400 Bad Request' 'Invalid request size.' ;;
+        esac
+        [ "$CONTENT_LENGTH" -gt 0 ] && [ "$CONTENT_LENGTH" -le 2048 ] ||
+            failure '400 Bad Request' 'Invalid request size.'
+        body="$(head -c "$CONTENT_LENGTH")"
+        json_load "$body" || failure '400 Bad Request' 'Invalid JSON.'
+        json_get_var action action
+        case "$action" in
+            scan) scan; exit 0 ;;
+            connect)
+                json_get_var ssid ssid
+                json_get_var pass password
+                json_get_var phy phy
+                "$base/uplink" connect "$phy" "$ssid" "$pass"
+                code=$?
+                ;;
+            saved)
+                json_get_var id id
+                "$base/uplink" saved "$id"
+                code=$?
+                ;;
+            off|resume|auto-on|auto-off)
+                "$base/uplink" "$action"
+                code=$?
+                ;;
+            *) failure '400 Bad Request' 'Unknown action.' ;;
+        esac
+        case "$code" in
+            0) status ;;
+            65) failure '400 Bad Request' 'Enter a valid SSID and a WPA2 password of 8–63 printable characters (without double quotes or backslashes), a 64-digit hex key, or leave the password blank for an open network.' ;;
+            66) failure '409 Conflict' 'The requested saved network is unavailable.' ;;
+            75) failure '409 Conflict' 'A Wi-Fi change is already in progress.' ;;
+            *) failure '500 Internal Server Error' 'The router could not queue the change.' ;;
+        esac
+        ;;
+    *) failure '405 Method Not Allowed' 'Unsupported request method.' ;;
+esac
