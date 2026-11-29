@@ -1,0 +1,323 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+base=/mnt/airfiber-manager
+state="$base/state"
+runtime=/tmp/airfiber-manager
+umask 077
+mkdir -p "$runtime"
+exec 9>"$runtime/lock"
+
+link() { iw dev sta0 link 2>/dev/null || :; }
+LED_PHASE=0
+set_led() {
+    local r=0 g=0 b=0
+    case "$1" in
+        green) g=255 ;;
+        blink)
+            if [ "$LED_PHASE" = 0 ]; then r=255; LED_PHASE=1; else b=255; LED_PHASE=0; fi
+            ;;
+    esac
+    echo "$r" > /sys/class/leds/led_r/brightness 2>/dev/null || :
+    echo "$g" > /sys/class/leds/led_g/brightness 2>/dev/null || :
+    echo "$b" > /sys/class/leds/led_b/brightness 2>/dev/null || :
+}
+ready() {
+    link | grep -q '^Connected to ' &&
+        ip -4 route show default dev sta0 | grep -q '^default '
+}
+message() {
+    printf '%s\n' "$*" > "$runtime/message.new"
+    mv "$runtime/message.new" "$runtime/message"
+}
+stop_pid() {
+    local file="$1" program="$2" pid
+    [ -r "$file" ] || return 0
+    read -r pid < "$file" || return 0
+    case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+    if [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "$program" ] &&
+        tr '\000' '\n' < "/proc/$pid/cmdline" | grep -qx sta0; then
+        kill "$pid" 2>/dev/null || :
+    fi
+    rm -f "$file"
+}
+stop_uplink() {
+    stop_pid /tmp/udhcpc_sta0.pid udhcpc
+    stop_pid /tmp/wpa_sta0.pid wpa_supplicant
+    # Retire stale uplink processes left by the previous manager.
+    local pid
+    for pid in $(pidof wpa_supplicant udhcpc 2>/dev/null); do
+        [ -r "/proc/$pid/cmdline" ] || continue
+        if tr '\000' '\n' < "/proc/$pid/cmdline" | grep -qx sta0; then
+            kill "$pid" 2>/dev/null || :
+        fi
+    done
+    iw dev sta0 del 2>/dev/null || :
+}
+ap_frequency() {
+    iw dev "$1" info 2>/dev/null |
+        awk '/channel / {gsub(/[^0-9]/,"",$3); print $3; exit}'
+}
+scan_frequency() {
+    local profile="$1" current="$2" ssid_hex frequency signal ssid hex best='' strength=-999
+    ssid_hex="$(sed -n 's/^[[:blank:]]*ssid=//p' "$profile")"
+    [ -n "$ssid_hex" ] || return 1
+    if ! timeout 7 iw dev sta0 scan > "$runtime/uplink-scan" 2>/dev/null; then
+        iw dev sta0 scan dump > "$runtime/uplink-scan" 2>/dev/null || return 1
+    fi
+    awk '
+        function emit() { if (f && s != "" && n != "") print f, int(s), n }
+        /^BSS / { emit(); f=""; s=""; n="" }
+        /^[[:blank:]]*freq:/ { f=$2 }
+        /^[[:blank:]]*signal:/ { s=$2 }
+        /^[[:blank:]]*SSID:/ { sub(/^[[:blank:]]*SSID: ?/, ""); n=$0 }
+        END { emit() }
+    ' "$runtime/uplink-scan" > "$runtime/uplink-networks"
+    while IFS=' ' read -r frequency signal ssid; do
+        hex="$(printf '%s' "$ssid" | hexdump -v -e '1/1 "%02x"')"
+        [ "$ssid_hex" = "$hex" ] || continue
+        if [ "$frequency" = "$current" ]; then printf '%s\n' "$current"; return 0; fi
+        if [ "$signal" -gt "$strength" ]; then best="$frequency"; strength="$signal"; fi
+    done < "$runtime/uplink-networks"
+    [ -n "$best" ] || return 1
+    printf '%s\n' "$best"
+}
+ap_is_available() {
+    local ap="$1" phy="$2"
+    [ -n "$(ap_frequency "$ap")" ] &&
+        hostapd_cli -p "/var/run/hostapd-$phy" -i "$ap" status | grep -qx 'state=ENABLED' &&
+        ovs-vsctl --timeout=2 list-ports br-lan | grep -Fxq "$ap"
+}
+switch_ap() {
+    local ap="$1" phy="$2" frequency="$3" tries=0
+    # Avoid unattended DFS moves, which may require a long availability check.
+    case "$frequency" in
+        24[1-6][27]|2472|5180|5200|5220|5240|5745|5765|5785|5805|5825) ;;
+        *) return 1 ;;
+    esac
+    hostapd_cli -p "/var/run/hostapd-$phy" -i "$ap"         chan_switch 5 "$frequency" bandwidth=20 | grep -qx OK || return 1
+    while [ "$tries" -lt 6 ]; do
+        [ "$(ap_frequency "$ap")" != "$frequency" ] || return 0
+        sleep 1
+        tries=$((tries + 1))
+    done
+    return 1
+}
+restore_channel() {
+    local ap phy frequency
+    [ -r "$runtime/previous-channel" ] || return 0
+    if read -r ap phy frequency < "$runtime/previous-channel"; then
+        switch_ap "$ap" "$phy" "$frequency" || :
+    fi
+    rm -f "$runtime/previous-channel"
+}
+start_uplink() {
+    local profile="$1" phy ap other other_phy frequency target
+    phy="$(sed -n '1s/^# //p' "$profile")"
+    case "$phy" in
+        phy0) ap=home-ap-24; other=home-ap-50; other_phy=phy1 ;;
+        phy1) ap=home-ap-50; other=home-ap-24; other_phy=phy0 ;;
+        *) return 1 ;;
+    esac
+    iw phy "$phy" interface add sta0 type managed || return 1
+    ip link set dev sta0 up || return 1
+    frequency="$(ap_frequency "$ap")"
+    if [ -n "$frequency" ]; then
+        target="$(scan_frequency "$profile" "$frequency" || :)"
+        if [ -n "$target" ] && [ "$target" != "$frequency" ] && ap_is_available "$other" "$other_phy"; then
+            printf '%s %s %s\n' "$ap" "$phy" "$frequency" > "$runtime/previous-channel"
+            if switch_ap "$ap" "$phy" "$target"; then
+                frequency="$target"
+            else
+                restore_channel
+            fi
+        fi
+        awk -v freq="$frequency" '{print} /^[[:blank:]]*scan_ssid=/ {print "\tfreq_list="freq}' \
+            "$profile" > "$runtime/current.conf" || return 1
+    else
+        cp "$profile" "$runtime/current.conf" || return 1
+    fi
+    # Child daemons must not inherit the state lock.
+    wpa_supplicant -B -D nl80211 -P /tmp/wpa_sta0.pid -i sta0 -c "$runtime/current.conf" 9>&- > "$runtime/wpa.log" 2>&1 || return 1
+    "$base/firewall" || return 1
+    udhcpc -i sta0 -p /tmp/udhcpc_sta0.pid -s "$base/dhcp" -b -t 5 -T 2 9>&- > "$runtime/dhcp.log" 2>&1
+}
+write_profile() {
+    local file="$1" phy="$2" ssid="$3" pass="$4" hex
+    case "$phy" in phy0|phy1) ;; *) return 1 ;; esac
+    [ -n "$ssid" ] && [ "${#ssid}" -le 32 ] || return 1
+    hex="$(printf '%s' "$ssid" | hexdump -v -e '1/1 "%02x"')"
+    [ -n "$hex" ] || return 1
+    if [ -n "$pass" ]; then
+        if [ "${#pass}" -eq 64 ] && printf '%s' "$pass" | grep -qE '^[0-9a-fA-F]{64}$'; then
+            pass="psk=$pass"
+        elif [ "${#pass}" -ge 8 ] && [ "${#pass}" -le 63 ]; then
+            case "$pass" in *[![:print:]]*|*\"*|*\\*) return 1 ;; esac
+            pass="psk=\"$pass\""
+        else
+            return 1
+        fi
+    else
+        pass='key_mgmt=NONE'
+    fi
+    {
+        printf '# %s\n' "$phy"
+        printf 'ctrl_interface=/var/run/airfiber-wpa\n'
+        printf 'network={\n\tssid=%s\n\t%s\n\tscan_ssid=1\n}\n' "$hex" "$pass"
+    } > "$file.new"
+    mv "$file.new" "$file"
+}
+queue_saved() {
+    local wanted="$1" destination="$2" num=0 ssid pass phy
+    case "$wanted" in ''|*[!0-9]*) return 1 ;; esac
+    [ -s /etc/wifi-saved.conf ] || return 1
+    while IFS='|' read -r ssid pass phy || [ -n "$ssid" ]; do
+        num=$((num + 1))
+        if [ "$num" = "$wanted" ]; then
+            write_profile "$destination" "$phy" "$ssid" "$pass" || return 2
+            return 0
+        fi
+    done < /etc/wifi-saved.conf
+    return 1
+}
+adopt() {
+    local phy ssid pass
+    phy="$(iw dev sta0 info 2>/dev/null | awk '/wiphy / {print "phy"$2; exit}')"
+    ssid="$(link | sed -n 's/^[[:blank:]]*SSID: //p')"
+    pass="$(sed -n 's/^[[:blank:]]*psk="\([^"]*\)"[[:blank:]]*$/\1/p; s/^[[:blank:]]*psk=\([[:xdigit:]]\{64\}\)[[:blank:]]*$/\1/p' /tmp/wpa_sta0.conf)"
+    if [ -z "$pass" ] && ! grep -q '^[[:blank:]]*key_mgmt=NONE' /tmp/wpa_sta0.conf; then
+        return 1
+    fi
+    write_profile "$state/active" "$phy" "$ssid" "$pass"
+    chmod 600 /tmp/wpa_sta0.conf
+}
+try_candidate() {
+    local attempt=0
+    message 'Connecting and requesting a network address.'
+    if ready; then rm -f "$runtime/previous-channel"; fi
+    stop_uplink
+    restore_channel
+    if start_uplink "$state/pending"; then
+        while [ "$attempt" -lt 18 ]; do
+            if ready; then
+                rm -f "$runtime/previous-channel"
+                mv "$state/pending" "$state/active"
+                rm -f "$state/paused"
+                message 'Uplink connected and profile saved.'
+                return 0
+            fi
+            sleep 2
+            attempt=$((attempt + 1))
+        done
+    fi
+    stop_uplink
+    restore_channel
+    rm -f "$state/pending"
+    if [ -f "$state/active" ] && [ ! -e "$state/paused" ]; then
+        message 'Connection failed. Reconnecting to the previous network.'
+        start_uplink "$state/active" || :
+    else
+        message 'Connection failed. Check the network and password.'
+    fi
+}
+watch() {
+    local attempts=0 next=0 profile result
+    while :; do
+        flock -x 9
+        if [ -e "$state/pending" ]; then
+            attempts=0
+            next=0
+            try_candidate
+        elif [ -e "$state/request" ]; then
+            attempts=0
+            next=0
+            case "$(cat "$state/request")" in
+                off)
+                    if ready; then rm -f "$runtime/previous-channel"; fi
+                    stop_uplink
+                    restore_channel
+                    touch "$state/paused"
+                    message 'Wi-Fi uplink is off.'
+                    ;;
+                resume)
+                    rm -f "$state/paused"
+                    if ! ready; then
+                        stop_uplink
+                        restore_channel
+                        start_uplink "$state/active" || :
+                    fi
+                    message 'Uplink enabled.'
+                    ;;
+            esac
+            rm -f "$state/request"
+        elif [ -e "$state/paused" ]; then
+            if ip link show dev sta0 >/dev/null 2>&1; then stop_uplink; fi
+        elif [ ! -e "$state/manual" ] && { [ -f "$state/active" ] || [ -s /etc/wifi-saved.conf ]; }; then
+            if ready; then
+                if [ "$attempts" -gt 0 ]; then
+                    if [ ! -f "$state/active" ] && [ -f "$runtime/fallback.conf" ]; then
+                        cp "$runtime/fallback.conf" "$state/active.new"
+                        mv "$state/active.new" "$state/active"
+                    fi
+                    message 'Wi-Fi uplink connected.'
+                fi
+                rm -f "$runtime/previous-channel"
+                attempts=0
+                next=0
+            else
+                attempts=$((attempts + 1))
+                if [ "$attempts" -eq 1 ] && ! ip link show dev sta0 >/dev/null 2>&1 ||
+                    [ "$attempts" -ge 12 ]; then
+                    profile="$state/active"
+                    if [ "$next" -eq 0 ] && [ -f "$profile" ]; then
+                        next=1
+                    else
+                        [ "$next" -gt 0 ] || next=1
+                        while :; do
+                            result=0
+                            queue_saved "$next" "$runtime/fallback.conf" || result=$?
+                            [ "$result" -ne 1 ] || break
+                            next=$((next + 1))
+                            [ "$result" -eq 0 ] || continue
+                            if ! cmp -s "$state/active" "$runtime/fallback.conf"; then
+                                profile="$runtime/fallback.conf"
+                                break
+                            fi
+                        done
+                        [ "$profile" != "$state/active" ] || next=1
+                    fi
+                    stop_uplink
+                    restore_channel
+                    if [ -f "$profile" ]; then
+                        message "Trying a saved Wi-Fi uplink."
+                        start_uplink "$profile" || :
+                    fi
+                    attempts=1
+                fi
+            fi
+        fi
+        if ready; then set_led green; else set_led blink; fi
+        flock -u 9
+        sleep 3
+    done
+}
+case "${1:-}" in
+    adopt) flock -x 9; adopt ;;
+    watch) watch ;;
+    *)
+        flock -n -x 9 || exit 75
+        [ ! -e "$state/pending" ] && [ ! -e "$state/request" ] || exit 75
+        case "$1" in
+            connect) write_profile "$state/pending" "$2" "$3" "$4" || exit 65 ;;
+            saved) queue_saved "$2" "$state/pending" || exit 66 ;;
+            off) printf 'off\n' > "$state/request" ;;
+            resume)
+                [ -f "$state/active" ] || exit 66
+                printf 'resume\n' > "$state/request"
+                ;;
+            auto-on) rm -f "$state/manual" ;;
+            auto-off) touch "$state/manual" ;;
+            *) exit 64 ;;
+        esac
+        ;;
+esac
