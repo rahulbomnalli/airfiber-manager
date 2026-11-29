@@ -19,7 +19,7 @@ Prepared for the household AirFiber/OpenWrt layout used during development: an O
 2. Review the router address and filesystem assumptions in the scripts. Change them to match your own device before connecting.
 3. On Windows, install Python dependencies with `py -3 -m pip install -r requirements.txt`; on Linux use `python3 -m pip install -r requirements.txt`.
 4. Run the offline preflight first: `py -3 upload.py --check`. It verifies that deployable files are present and prints their SHA-256 digests without contacting the router.
-5. Back up your router configuration and current web pages. Then run `py -3 upload.py` from this folder. It asks for the SSH password without echoing or saving it. Stop if the pinned SSH host key does not match.
+5. Back up your router configuration and current web pages. Run `py -3 upload.py --host <router-LAN-IP> --openwrt-key-sha256 <verified-port-2222-host-fingerprint>`. It asks for the SSH password without echoing or saving it. Verify the fingerprint through a trusted local router console before use; do not accept an unknown key.
 6. The uploader stages and hashes files before replacing anything; its remote backup directory is `/airfiber-backups` (or `/mnt/airfiber-backups` when stock SSH is available). The final fallback route may upload pages without installing/restarting the init service; follow the message it prints and do not assume the latest files are live until checked.
 7. Verify LuCI and the manager from a second device on the same LAN. Keep the router reachable through a recovery path until confirmed.
 
@@ -31,4 +31,4 @@ The deployer keeps previous copies under the dated/randomized path it prints in 
 
 ## Verification status
 
-Offline syntax/simulation checks and earlier device uploads were recorded during development. The latest offline-prepared revisions were not confirmed installed on the router, and separate-phone access was not verified. Run `py -3 upload.py --check` for local preflight; it does not test a live router.
+Offline syntax/simulation checks and earlier device uploads were recorded during development. The latest offline-prepared revisions were not confirmed installed on the router, and separate-phone access was not verified. The router address and SSH fingerprint are supplied locally at run time; neither is embedded in the public source. Run `py -3 upload.py --check` for local preflight; it does not test a live router.
